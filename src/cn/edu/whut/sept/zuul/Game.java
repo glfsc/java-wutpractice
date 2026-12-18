@@ -13,18 +13,41 @@
  */
 package cn.edu.whut.sept.zuul;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 public class Game
 {
     private Parser parser;
     private Room currentRoom;
+    /** 命令词到处理器的注册表，按注册顺序保存以保证 help 输出稳定. */
+    private final Map<String, CommandHandler> handlers = new LinkedHashMap<>();
 
     /**
-     * 创建游戏并初始化内部数据和解析器.
+     * 创建游戏并初始化内部数据、命令注册表和解析器.
      */
     public Game()
     {
         createRooms();
-        parser = new Parser();
+        registerCommands();
+        parser = new Parser(handlers.keySet());
+    }
+
+    /**
+     * 注册全部合法命令及其处理器.
+     * 注册顺序决定 help 命令输出的命令词顺序.
+     */
+    private void registerCommands()
+    {
+        handlers.put("go", (command, game) -> {
+            goRoom(command);
+            return false;
+        });
+        handlers.put("quit", (command, game) -> quit(command));
+        handlers.put("help", (command, game) -> {
+            printHelp();
+            return false;
+        });
     }
 
     /**
@@ -91,30 +114,19 @@ public class Game
 
     /**
      * 执行用户输入的游戏指令.
+     * 通过命令词在注册表中查找对应的处理器，并交由该处理器执行.
      * @param command 待处理的游戏指令，由解析器从用户输入内容生成.
      * @return 如果执行的是游戏结束指令，则返回true，否则返回false.
      */
     private boolean processCommand(Command command)
     {
-        boolean wantToQuit = false;
-
         if(command.isUnknown()) {
             System.out.println("I don't know what you mean...");
             return false;
         }
 
-        String commandWord = command.getCommandWord();
-        if (commandWord.equals("help")) {
-            printHelp();
-        }
-        else if (commandWord.equals("go")) {
-            goRoom(command);
-        }
-        else if (commandWord.equals("quit")) {
-            wantToQuit = quit(command);
-        }
-        // else command not recognised.
-        return wantToQuit;
+        CommandHandler handler = handlers.get(command.getCommandWord());
+        return handler.execute(command, this);
     }
 
     // implementations of user commands:
