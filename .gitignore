@@ -5,3 +5,7 @@
 # 忽略以下文件
 *.iml
 .DS_Store
+doc/*
+
+#报告
+REPORT.md
