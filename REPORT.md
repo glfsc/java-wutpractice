@@ -339,3 +339,118 @@ Tests run: 13, passed: 13, failed: 0
 2. `Parser` 的命令词集合确实是 `handlers.keySet()` 的活视图（T05），合法性判断与 `help` 输出不会出现两套清单；
 3. `help` 的命令词顺序由 `LinkedHashMap` 保证（T11），仍为 `go  quit  help`；
 4. 新增命令时，只要在 `registerCommands()` 中注册，就会同时获得“可解析、可执行、可显示”三项能力，符合 1.2 的改进目标。
+
+### 2、健壮性改进：标准输入结束时的优雅退出
+
+#### 2.1 问题分析
+
+`Game.play()` 的主循环直接调用 `Parser.getCommand()`，后者通过 `Scanner.nextLine()` 读取标准输入。当标准输入在读取前结束——例如以管道方式运行且输入耗尽，或在终端按 Ctrl+D（Windows 下为 Ctrl+Z）——`nextLine()` 会抛出 `NoSuchElementException`。该异常没有在游戏层处理，会沿 `Parser.getCommand()` → `Game.play()` → `Main.main()` 传播，JVM 打印异常栈并以退出码 1 结束。
+
+复现命令：
+
+```bash
+java -cp out cn.edu.whut.sept.zuul.Main < /dev/null
+```
+
+改进前的输出：
+
+```text
+> Exception in thread "main" java.util.NoSuchElementException: No line found
+	at java.base/java.util.Scanner.nextLine(Scanner.java:1677)
+	at cn.edu.whut.sept.zuul.Parser.getCommand(Parser.java:48)
+	at cn.edu.whut.sept.zuul.Game.play(Game.java:96)
+	at cn.edu.whut.sept.zuul.Main.main(Main.java:24)
+```
+
+存在以下问题：
+
+1. **把正常终止当成程序错误**：输入流结束是控制台程序和管道输入的正常终止方式，不应以未捕获异常收场。
+2. **退出体验不一致**：玩家输入 `quit` 时会看到告别语，而输入结束却只看到异常栈。
+3. **退出码错误**：进程以 1 退出，脚本、CI 或批处理会把它误判为执行失败。
+
+#### 2.2 改进思路
+
+把“报告输入结束”和“决定如何退出”分开处理：
+
+- `Parser` 保持原有契约：读不到输入就抛出 `NoSuchElementException`，不把 EOF 解释成某条游戏命令；
+- `Game.play()` 作为策略层捕获该异常，输出换行后跳出主循环，复用已有的告别输出；
+- 不把 EOF 伪装成 `Command("quit", null)`，否则会绕过 `quit` 的参数校验，也会混淆“玩家主动退出”和“输入结束”两种语义。
+
+这样，底层解析器仍然只负责“读取与报告”，退出策略集中在 `Game`，职责边界清晰。
+
+#### 2.3 实现内容
+
+`Game` 增加 `NoSuchElementException` 导入，并调整 `play()` 的主循环：
+
+```java
+boolean finished = false;
+while (! finished) {
+    Command command;
+    try {
+        command = parser.getCommand();
+    }
+    catch (NoSuchElementException e) {
+        // 标准输入已结束（如管道输入耗尽），按正常退出处理。
+        System.out.println();
+        break;
+    }
+    finished = processCommand(command);
+}
+System.out.println("Thank you for playing.  Good bye.");
+```
+
+- `try` 只包住 `parser.getCommand()`，不会吞掉命令处理器执行期间的异常；
+- 捕获后先输出换行，避免告别语接在 `> ` 提示符后面；
+- `break` 跳出循环后仍执行原有的告别输出，正常 `quit` 与 EOF 共用同一条退出路径；
+- `Parser` 的行为不变，只把 `@throws` 说明改为“调用方（如 `Game.play()`）应捕获该异常并按退出处理”。
+
+`play()` 的 Javadoc 同步补充：标准输入在读取命令前结束时，按正常退出处理并返回，不向调用者抛出异常。
+
+#### 2.4 测试用例
+
+新增 `test/cn/edu/whut/sept/zuul/InputEofTest.java`，分别验证“游戏层优雅退出”和“解析层仍按契约报告 EOF”：
+
+| 编号 | 测试项 | 输入 / 前置条件 | 预期结果 | 结果 |
+| --- | --- | --- | --- | --- |
+| T14 | 输入结束时游戏正常退出 | 空标准输入，调用 `Game.play()` | 正常返回，输出 `Thank you for playing.  Good bye.`，输出中不含 `Exception` | 通过 |
+| T15 | `Parser` 仍按契约报告 EOF | 空标准输入，调用 `Parser.getCommand()` | 抛出 `NoSuchElementException` | 通过 |
+
+运行方式：
+
+```bash
+javac -encoding UTF-8 -d out/test \
+      src/cn/edu/whut/sept/zuul/*.java \
+      test/cn/edu/whut/sept/zuul/InputEofTest.java
+java -cp out/test cn.edu.whut.sept.zuul.InputEofTest
+```
+
+实际运行结果：
+
+```text
+[PASS] T14 输入结束时 Game.play() 正常退出
+[PASS] T15 Parser 在输入结束时仍抛出 NoSuchElementException
+
+Tests run: 2, passed: 2, failed: 0
+```
+
+端到端验证：
+
+```bash
+java -cp out/test cn.edu.whut.sept.zuul.Main < /dev/null
+echo $?
+```
+
+输出末尾为：
+
+```text
+>
+Thank you for playing.  Good bye.
+```
+
+退出码为 `0`，不再出现异常栈；回归运行 `CommandDispatchTest` 仍为 13/13 通过。
+
+测试结论：
+
+1. 输入结束已从“未捕获异常”变为“正常退出路径”，告别语与退出码均符合预期；
+2. `Parser` 的契约没有被削弱，EOF 仍由解析层报告，退出策略集中在 `Game`；
+3. 正常 `quit` 路径未受影响，T13 回归通过。

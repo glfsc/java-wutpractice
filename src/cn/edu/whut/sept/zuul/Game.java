@@ -15,6 +15,7 @@ package cn.edu.whut.sept.zuul;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.NoSuchElementException;
 
 public class Game
 {
@@ -82,7 +83,10 @@ public class Game
     }
 
     /**
-     *  游戏主控循环，直到用户输入退出命令后结束整个程序.
+     * 游戏主控循环，直到用户输入退出命令或标准输入结束.
+     *
+     * <p>标准输入在读取命令前结束（例如管道输入耗尽）时，按正常退出处理，
+     * 输出告别语后返回，不向调用者抛出异常。</p>
      */
     public void play()
     {
@@ -93,7 +97,15 @@ public class Game
 
         boolean finished = false;
         while (! finished) {
-            Command command = parser.getCommand();
+            Command command;
+            try {
+                command = parser.getCommand();
+            }
+            catch (NoSuchElementException e) {
+                // 标准输入已结束（如管道输入耗尽），按正常退出处理。
+                System.out.println();
+                break;
+            }
             finished = processCommand(command);
         }
         System.out.println("Thank you for playing.  Good bye.");

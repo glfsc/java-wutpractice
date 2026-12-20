@@ -35,7 +35,8 @@ public class Parser
      *
      * @return 解析得到的命令；输入为空或命令词非法时，
      *         {@link Command#isUnknown()} 返回 {@code true}
-     * @throws java.util.NoSuchElementException 标准输入在读取前已结束时
+     * @throws java.util.NoSuchElementException 标准输入在读取前已结束；
+     *         调用方（如 {@link Game#play()}）应捕获该异常并按退出处理
      */
     public Command getCommand()
     {
