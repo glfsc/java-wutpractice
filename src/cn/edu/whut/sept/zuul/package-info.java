@@ -7,9 +7,9 @@
  *
  * <ul>
  *   <li>{@link cn.edu.whut.sept.zuul.Main} —— 程序入口，创建并启动游戏；</li>
- *   <li>{@link cn.edu.whut.sept.zuul.Game} —— 游戏控制器，负责建图、主循环与命令分派；</li>
+ *   <li>{@link cn.edu.whut.sept.zuul.Game} —— 游戏控制器，负责建图、主循环、命令注册与分派；</li>
  *   <li>{@link cn.edu.whut.sept.zuul.Parser} —— 读取并解析用户输入；</li>
- *   <li>{@link cn.edu.whut.sept.zuul.CommandWords} —— 合法命令词表；</li>
+ *   <li>{@link cn.edu.whut.sept.zuul.CommandHandler} —— 命令处理器接口；</li>
  *   <li>{@link cn.edu.whut.sept.zuul.Command} —— 命令值对象；</li>
  *   <li>{@link cn.edu.whut.sept.zuul.Room} —— 房间模型。</li>
  * </ul>

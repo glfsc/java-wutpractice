@@ -13,18 +13,42 @@
  */
 package cn.edu.whut.sept.zuul;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.NoSuchElementException;
+
 public class Game
 {
     private Parser parser;
     private Room currentRoom;
+    /** 命令词到处理器的注册表，按注册顺序保存以保证 help 输出稳定. */
+    private final Map<String, CommandHandler> handlers = new LinkedHashMap<>();
 
     /**
-     * 创建游戏并初始化内部数据和解析器.
+     * 创建游戏并初始化内部数据、命令注册表和解析器.
      */
     public Game()
     {
         createRooms();
-        parser = new Parser();
+        registerCommands();
+        parser = new Parser(handlers.keySet());
+    }
+
+    /**
+     * 注册全部合法命令及其处理器.
+     * 注册顺序决定 help 命令输出的命令词顺序.
+     */
+    private void registerCommands()
+    {
+        handlers.put("go", (command, game) -> {
+            goRoom(command);
+            return false;
+        });
+        handlers.put("quit", (command, game) -> quit(command));
+        handlers.put("help", (command, game) -> {
+            printHelp();
+            return false;
+        });
     }
 
     /**
@@ -59,7 +83,10 @@ public class Game
     }
 
     /**
-     *  游戏主控循环，直到用户输入退出命令后结束整个程序.
+     * 游戏主控循环，直到用户输入退出命令或标准输入结束.
+     *
+     * <p>标准输入在读取命令前结束（例如管道输入耗尽）时，按正常退出处理，
+     * 输出告别语后返回，不向调用者抛出异常。</p>
      */
     public void play()
     {
@@ -70,7 +97,15 @@ public class Game
 
         boolean finished = false;
         while (! finished) {
-            Command command = parser.getCommand();
+            Command command;
+            try {
+                command = parser.getCommand();
+            }
+            catch (NoSuchElementException e) {
+                // 标准输入已结束（如管道输入耗尽），按正常退出处理。
+                System.out.println();
+                break;
+            }
             finished = processCommand(command);
         }
         System.out.println("Thank you for playing.  Good bye.");
@@ -91,30 +126,19 @@ public class Game
 
     /**
      * 执行用户输入的游戏指令.
+     * 通过命令词在注册表中查找对应的处理器，并交由该处理器执行.
      * @param command 待处理的游戏指令，由解析器从用户输入内容生成.
      * @return 如果执行的是游戏结束指令，则返回true，否则返回false.
      */
     private boolean processCommand(Command command)
     {
-        boolean wantToQuit = false;
-
         if(command.isUnknown()) {
             System.out.println("I don't know what you mean...");
             return false;
         }
 
-        String commandWord = command.getCommandWord();
-        if (commandWord.equals("help")) {
-            printHelp();
-        }
-        else if (commandWord.equals("go")) {
-            goRoom(command);
-        }
-        else if (commandWord.equals("quit")) {
-            wantToQuit = quit(command);
-        }
-        // else command not recognised.
-        return wantToQuit;
+        CommandHandler handler = handlers.get(command.getCommandWord());
+        return handler.execute(command, this);
     }
 
     // implementations of user commands:
