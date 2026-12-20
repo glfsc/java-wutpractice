@@ -687,7 +687,7 @@ Exits: east
   - 用字符网格绘制 `+---+` 房间框、`---`/`|` 连接线和当前房间的 `*` 标记；
   - 同时提供 `visibleNodes()` / `visibleEdges()` 结构化数据，供图形界面复用同一套探索与布局规则。
 - `Game` 维护 `Set<Room> visited`，在开局、`go` 成功移动、`back` 回退时把房间加入集合。
-- 地图布局固定为：Outside 居中，Pub 在西侧，Theater 在北侧，Lab 在南侧，Office 在 Lab 东侧。布局只描述相对位置，实际可通行关系仍由 `Room.exits` 决定。
+- 地图布局固定为：Outside 居中，Pub 在西侧，Theater 在东侧，Lab 在南侧，Office 在 Lab 东侧。每个相邻关系都落在实际出口方向上，玩家从地图上看到的相邻方向就是可用方向，避免“按图上的位置点方向却提示没有门”。
 
 这样，文本地图与后续图形地图共享“哪些房间可见、哪些连接可见”的数据，不会出现两套探索逻辑。
 
@@ -727,7 +727,7 @@ office = new Room("Office", "in the computing admin office");
 ...
 map.place(outside, 1, 1);
 map.place(pub, 0, 1);
-map.place(theater, 1, 0);
+map.place(theater, 2, 1);
 map.place(lab, 1, 2);
 map.place(office, 2, 2);
 
@@ -764,17 +764,12 @@ handlers.put("whereami", (command, game) -> {
 ```text
 Explored 2/5 rooms.  (* = you are here)
 
-+---------------+
-|  Theater    * |
-+---------------+
-        |
-        |
-+---------------+
-|  Outside      |
-+---------------+
++---------------+    +---------------+
+|  Outside      |----|  Theater    * |
++---------------+    +---------------+
 ```
 
-未探索的 Pub、Lab、Office 不会出现在地图中；之后探索到新房间时，框和连接线会逐步补全。
+未探索的 Pub、Lab、Office 不会出现在地图中；之后探索到新房间时，框和连接线会逐步补全。Theater 位于 Outside 的东侧，因此玩家在 Outside 点击“东”即可进入；其余相邻关系同样与方向按钮一一对应。早期版本曾把 Theater 画在 Outside 的北侧，而实际出口是 `east`，玩家按地图的视觉方向点击会得到 `There is no door!`；本次布局修正消除了这一“地图位置与实际出口不一致”的问题。
 
 #### 3.4 测试用例
 
@@ -790,8 +785,9 @@ java -cp out/test cn.edu.whut.sept.zuul.WhereAmITest
 | 编号 | 测试项 | 输入 / 前置条件 | 预期结果 | 结果 |
 | --- | --- | --- | --- | --- |
 | T22 | 初始地图只显示当前房间 | 会话输入 `whereami`、`quit` | 输出 `Explored 1/5 rooms`，只有带 `*` 的 Outside，其他房间不出现 | 通过 |
-| T23 | 移动后地图扩展并绘制连接 | 会话输入 `go east`、`whereami`、`quit` | 输出 `Explored 2/5 rooms`，Theater 带 `*`，Outside 无 `*`，两框之间出现竖线连接 | 通过 |
+| T23 | 移动后地图扩展并绘制连接 | 会话输入 `go east`、`whereami`、`quit` | 输出 `Explored 2/5 rooms`，Theater 带 `*`，Outside 无 `*`，两框之间出现横向连接 | 通过 |
 | T24 | `back` 后当前标记更新且结构保留 | 会话输入 `go east`、`back`、`whereami`、`quit` | 仍为 `Explored 2/5 rooms`，Outside 带 `*`，Theater 保留且无 `*` | 通过 |
+| T30 | 地图布局与出口方向一致 | 探索全部 5 个房间后遍历每个出口 | north/south/east/west 分别对应目标节点的上/下/右/左位置，另一轴坐标一致 | 通过 |
 
 实际运行结果：
 
@@ -805,12 +801,23 @@ Tests run: 3, passed: 3, failed: 0
 
 回归运行 `CommandDispatchTest`（13/13，含更新后的 T11）、`BackCommandTest`（3/3）、`RandomStartTest`（3/3）、`InputEofTest`（2/2）全部通过。
 
+另新增 `MapLayoutTest`，运行 `java -cp out/test cn.edu.whut.sept.zuul.MapLayoutTest` 输出：
+
+```text
+[PASS] T30 每个出口方向与地图相对位置一致
+
+Tests run: 1, passed: 1, failed: 0
+```
+
+T30 从 outside 走遍五个房间，遍历每个房间的全部出口，验证目标房间在地图上的相对位置与出口方向一致。它能直接捕获“Theater 实际出口是 east，却被画在 Outside 北侧”这一类问题。
+
 测试结论：
 
 1. `whereami` 能按探索进度显示房间数量和房间框；
 2. 只有已探索房间及其连接会出现在地图中，未知房间不会提前泄露；
 3. 当前房间标记会随 `go`、`back` 更新，已探索结构不会因回退而丢失；
-4. `GameMap` 已同时提供结构化节点与边，后续 React 地图可以直接复用，不必重新实现探索规则。
+4. `GameMap` 已同时提供结构化节点与边，后续 React 地图可以直接复用，不必重新实现探索规则；
+5. 地图布局与出口方向一一对应，玩家按地图上看到的相邻方向点击即可走通。
 
 ### 4、React 图形界面
 
@@ -905,7 +912,7 @@ React 组件划分：
 
 界面采用“地图即主界面”的沉浸式布局：
 
-1. **地图主视图**：已探索房间占据页面主体，房间节点按固定 3×3 坐标网格居中排布，SVG 绘制已探索连接；当前房间高亮并显示“你在这里”；
+1. **地图主视图**：已探索房间占据页面主体，节点位置与出口方向一致（Pub 在西、Theater 在东、Lab 在南、Office 在 Lab 东侧）；地图按可见节点的最小/最大行列动态铺满区域，SVG 绘制已探索连接，当前房间高亮并显示“你在这里”；
 2. **开始节点**：新开一局时，当前节点显示“开始游戏”并带脉冲高亮；点击该节点后变为“你在这里”，操作坞同时启用，形成“进入迷宫”的交互；
 3. **方向操作**：操作坞始终提供北、南、东、西四个方向按钮，按钮只显示方向，不显示目标房间名称；点击没有出口的方向时，房间不变并在提示条中显示 `There is no door!`；
 4. **命令输入**：保留在操作坞中，支持任意命令，回车或点击“执行”提交；未知命令、缺少参数、`back` 到起点等情况都在提示条中反馈；
@@ -918,7 +925,7 @@ React 组件划分：
 
 ![开始游戏状态](assets/gui-start.png)
 
-探索状态（已探索 5/5 房间，当前位置 Office）：
+探索状态（已探索 5/5 房间，当前位置 Pub）：
 
 ![沉浸式地图界面](assets/gui.png)
 
@@ -980,14 +987,14 @@ Tests run: 5, passed: 5, failed: 0
 1. 打开页面自动新开一局，地图只显示当前起点，节点显示“开始游戏”，方向按钮、输入框和快捷按钮均禁用；点击节点后变为“你在这里”，操作坞启用；
 2. 多次“新游戏”观察到 Pub、Lab、Office、Theater 等不同起点，状态均回到“开始游戏”；
 3. 方向按钮只显示北/南/东/西，不显示目标房间；点击不存在出口的方向时，房间不变且提示条出现 `There is no door!`；
-4. 点击有效方向后，地图新增房间节点与连接线，当前高亮移动到新房间，提示条清空；
+4. 点击有效方向后，地图新增房间节点与连接线，当前高亮移动到新房间，提示条清空；地图上相邻房间的视觉方向与实际出口一致（例如 Theater 显示在 Outside 东侧，点击“东”即可进入）；
 5. 点击“返回上一房间”，当前标记回退，已探索结构保留；
 6. 命令框输入 `go north` 后回车或点击“执行”，房间与地图同步更新；输入 `help` 时提示条显示命令列表；输入 `whereami` 时提示已在地图上标记；
 7. 输入 `quit` 后状态变为“本局已结束”，所有游戏控件禁用，提示条给出重新开始说明；
 8. 点击右上角“新游戏”，地图、提示和探索进度重置，回到“开始游戏”状态；
 9. 页面中已不存在输出日志区域，所有反馈集中在可关闭的提示条中；在 390px 手机宽度下检查，方向/输入操作坞正常堆叠，房间说明浮层隐藏，不遮挡地图节点。
 
-完整回归共 29 条用例：`CommandDispatchTest` 13/13、`InputEofTest` 2/2、`RandomStartTest` 3/3、`BackCommandTest` 3/3、`WhereAmITest` 3/3、`WebApiTest` 5/5，全部通过。上述用例在 JDK 13 与 JDK 24 环境下均重新编译运行通过，覆盖课程环境常见的 Java 版本。
+完整回归共 30 条用例：`CommandDispatchTest` 13/13、`InputEofTest` 2/2、`RandomStartTest` 3/3、`BackCommandTest` 3/3、`WhereAmITest` 3/3、`WebApiTest` 5/5、`MapLayoutTest` 1/1，全部通过。上述用例在 JDK 13 与 JDK 24 环境下均重新编译运行通过，覆盖课程环境常见的 Java 版本。
 
 ### 5、任务三小结
 
@@ -997,7 +1004,7 @@ Tests run: 5, passed: 5, failed: 0
 | --- | --- | --- |
 | 随机初始房间 | `Game` 注入 `Random`，从五个房间中随机选起点 | T16–T18 |
 | `back` 命令 | `Deque<Room>` 历史栈，支持逐层回退 | T19–T21 |
-| `whereami` 命令 | `GameMap` 网格布局、已探索集合、ASCII 地图与结构化节点/边 | T22–T24 |
+| `whereami` 命令 | `GameMap` 网格布局、已探索集合、ASCII 地图与结构化节点/边 | T22–T24、T30 |
 | React 图形界面 | 输出流捕获、`parseLine`、`WebServer` JSON API、地图主视图与悬浮操作坞 | T25–T29 |
 
 四项扩充都没有改变原有命令的外部行为：T01–T15 全部回归通过；同时新增了可注入随机数、会话驱动、地图断言和 HTTP 集成测试等测试手段，使新功能可以独立验证。图形界面复用 Java 游戏逻辑与 `GameMap` 探索数据，没有形成第二套规则；后续继续扩展物品、玩家或网络多人模式时，只需在 `Game`/`GameMap` 上增加能力，再通过 `WebServer` 暴露即可。

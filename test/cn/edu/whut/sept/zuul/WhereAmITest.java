@@ -62,7 +62,7 @@ public final class WhereAmITest
     }
 
     /**
-     * 从 outside 进入 theater 后，地图应出现两个房间、垂直连接线和移到剧场
+     * 从 outside 进入 theater 后，地图应出现两个房间、横向连接线和移到剧场
      * 的当前标记；其余三个房间仍未探索。
      */
     private static void mapGrowsAfterMoving()
@@ -90,28 +90,33 @@ public final class WhereAmITest
     }
 
     /**
-     * 断言包含指定房间名的地图行是否带有当前房间标记.
+     * 断言指定房间所在的房间框是否带有当前房间标记.
+     *
+     * <p>横向连接时两个房间位于同一行，因此先按竖线切分出各房间框的内文，
+     * 再检查内文中是否出现 {@code *}；纵向连接时同样适用。</p>
      */
     private static void assertRoomMarked(String output, String room, boolean current, String message)
     {
         for (String line : output.split("\\r?\\n")) {
-            if (line.contains(room)) {
-                if (line.contains("*") == current) {
-                    return;
+            for (String segment : line.split("\\|")) {
+                if (segment.contains(room)) {
+                    if (segment.contains("*") == current) {
+                        return;
+                    }
+                    throw new AssertionError(message + "（实际行：" + line + "）");
                 }
-                throw new AssertionError(message + "（实际行：" + line + "）");
             }
         }
         throw new AssertionError(message + "（输出中未找到房间：" + room + "）");
     }
 
     /**
-     * 判断地图中是否存在只由空格和竖线组成的连接行.
+     * 判断地图中是否存在横向或纵向连接行.
      */
     private static boolean hasConnectorLine(String output)
     {
         for (String line : output.split("\\r?\\n")) {
-            if (line.trim().equals("|")) {
+            if (line.trim().equals("|") || line.matches(".*\\|\\-{2,}\\|.*")) {
                 return true;
             }
         }

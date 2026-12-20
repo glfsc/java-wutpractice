@@ -137,10 +137,11 @@ public class Game
         rooms.add(office);
         currentRoom = rooms.get(random.nextInt(rooms.size()));
 
-        // 登记地图布局：Outside 居中，Pub 在西、Theater 在北、Lab 在南、Office 在东南。
+        // 登记地图布局：Pub 在西、Theater 在东、Lab 在南、Office 在 Lab 东侧。
+        // 每个相邻关系都落在实际出口方向上，玩家按地图方向点击即可走通。
         map.place(outside, 1, 1);
         map.place(pub, 0, 1);
-        map.place(theater, 1, 0);
+        map.place(theater, 2, 1);
         map.place(lab, 1, 2);
         map.place(office, 2, 2);
 
