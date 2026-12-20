@@ -1,9 +1,8 @@
-# 软件工程实训任务一 报告
+# 软件工程实训 报告
 
-> 工程：World of Zuul（`java-wutpractice`）  
-> 本部分：样例工程的代码结构、部件组成与 UML 类图
+## 任务一
 
-## 1 代码结构
+### 1 代码结构
 
 工程为单模块、单包的纯 Java 项目，6 个类全部位于 `cn.edu.whut.sept.zuul` 包，无第三方依赖。
 
@@ -30,7 +29,7 @@ src/cn/edu/whut/sept/zuul/
 
 调用关系：`Main` 创建 `Game`；`Game` 持有 `Parser` 和当前 `Room`；`Parser` 持有 `CommandWords`，并创建 `Command`；`Room` 通过 `exits` 引用其他 `Room`。
 
-## 2 部件组成
+### 2 部件组成
 
 按职责划分为 4 个部件：
 
@@ -45,7 +44,7 @@ src/cn/edu/whut/sept/zuul/
 
 一次命令的处理流程为：`Parser` 读取并切词 → `CommandWords` 校验命令词 → `Parser` 封装 `Command` → `Game` 分派 → `Game` 更新 `currentRoom` 或输出提示。
 
-## 3 UML 类图
+### 3 UML 类图
 
 ```mermaid
 classDiagram
@@ -112,3 +111,231 @@ classDiagram
 ```
 
 图中 `-->` 表示关联（持有），`..>` 表示依赖（创建或使用）。`Game` 与 `Room` 是关联而非组合：`currentRoom` 只是引用，房间对象同时被 `Room.exits` 引用。
+
+## 任务二：功能改进
+
+### 1、设计改进：命令注册表与可扩展的命令分派
+
+#### 1.1 问题分析
+
+改进前的 `processCommand()` 用 if/else 链按命令词分派：
+
+```java
+if (commandWord.equals("help")) {
+    printHelp();
+}
+else if (commandWord.equals("go")) {
+    goRoom(command);
+}
+else if (commandWord.equals("quit")) {
+    wantToQuit = quit(command);
+}
+```
+
+存在以下问题：
+
+1. **违反开闭原则**：新增命令必须修改 `processCommand()` 这个已有方法，每加一条命令就多一个分支；方法会随命令数量线性膨胀。
+2. **职责过重（SRP）**：`Game` 同时负责游戏状态、主循环、命令分派和命令实现；`CommandWords` 同时承担“合法性判断”和“help 输出”两项职责。
+3. **命令清单多源**：新增命令要同时改 `processCommand()` 的分支和 `CommandWords.validCommands` 数组，漏改任何一处都会造成“命令能执行但 help 不显示”或相反的不一致。
+4. **`switch` 不是本质改进**：它只是把 if/else 换成等价写法，分派仍然集中在同一个方法里，新增命令仍要修改该方法，开闭原则问题没有解决。
+
+#### 1.2 改进思路
+
+采用“**命令处理器 + 注册表**”代替条件分派：
+
+- 定义函数式接口 `CommandHandler`，约定一条命令的执行契约；
+- 在 `Game` 中用 `Map<String, CommandHandler>` 保存“命令词 → 处理器”的映射，启动时一次性注册；
+- `processCommand()` 只做“查表 + 调用”，不再认识任何具体命令；
+- `Parser` 通过构造器接收注册表的 key 集合，合法性判断与 help 输出共用同一数据源；
+- 删除 `CommandWords`，消除重复的命令清单。
+
+这样，新增命令从“修改分派方法 + 修改命令词数组 + 增加实现”变为“增加实现 + 注册一行”，分派方法保持稳定。
+
+选择函数式接口 + lambda 而不是“一条命令一个类”，是因为当前命令数量少、实现短，lambda 方案的改动面和代码量更小；同时接口保留了“后续把 lambda 提取成独立类”的演进路径。
+
+#### 1.3 实现内容
+
+##### 1.3.1 新增 `CommandHandler`
+
+```java
+@FunctionalInterface
+public interface CommandHandler
+{
+    boolean execute(Command command, Game game);
+}
+```
+
+返回 `boolean`：`quit` 返回 `true` 结束主循环，其余命令返回 `false`。
+
+##### 1.3.2 `Game` 中的注册表与注册
+
+```java
+private final Map<String, CommandHandler> handlers = new LinkedHashMap<>();
+
+private void registerCommands()
+{
+    handlers.put("go", (command, game) -> {
+        goRoom(command);
+        return false;
+    });
+    handlers.put("quit", (command, game) -> quit(command));
+    handlers.put("help", (command, game) -> {
+        printHelp();
+        return false;
+    });
+}
+```
+
+- `LinkedHashMap` 保证迭代顺序与注册顺序一致，`help` 输出保持原来的 `go  quit  help`；
+- 注册发生在 `Game` 构造时，只创建处理器对象，不执行命令；
+- lambda 直接复用原有的 `goRoom()`、`quit()`、`printHelp()`，命令行为不变。
+
+##### 1.3.3 `processCommand()` 查表分派
+
+```java
+private boolean processCommand(Command command)
+{
+    if(command.isUnknown()) {
+        System.out.println("I don't know what you mean...");
+        return false;
+    }
+
+    CommandHandler handler = handlers.get(command.getCommandWord());
+    return handler.execute(command, this);
+}
+```
+
+原来的 if/else 链被“一次哈希查找 + 一次接口调用”取代，方法长度不再随命令数量增长。
+
+##### 1.3.4 `Parser` 使用注册表的 key 集合
+
+```java
+public Parser(Set<String> commandWords)
+{
+    this.commandWords = commandWords;
+    reader = new Scanner(System.in);
+}
+
+private boolean isCommand(String word)
+{
+    return word != null && commandWords.contains(word);
+}
+```
+
+`Game` 构造 `Parser` 时传入 `handlers.keySet()`。keySet 是 Map 的活视图，因此注册表就是合法命令词的唯一来源；`help` 的 `showCommands()` 也遍历这个集合。
+
+##### 1.3.5 删除 `CommandWords`
+
+`CommandWords` 的 `isCommand()` 和 `showAll()` 分别被 `Parser.isCommand()` 与 `Parser.showCommands()` 取代，删除后工程结构为 5 个类 + 1 个接口：
+
+```text
+Main、Game、Parser、Command、Room + CommandHandler（接口）
+```
+
+改进后的类关系：
+
+```mermaid
+classDiagram
+    class Game {
+        -Parser parser
+        -Room currentRoom
+        -Map~String,CommandHandler~ handlers
+        +Game()
+        +play() void
+        -registerCommands() void
+        -processCommand(Command) boolean
+    }
+    class CommandHandler {
+        <<interface>>
+        +execute(Command, Game) boolean
+    }
+    class Parser {
+        -Set~String~ commandWords
+        +Parser(Set~String~)
+        +getCommand() Command
+        +showCommands() void
+    }
+    class Command
+    class Room
+
+    Game --> Parser : 持有
+    Game --> Room : currentRoom
+    Game o-- CommandHandler : 注册/查表
+    Parser ..> Command : 创建
+    Game ..> Command : 处理
+    Room --> Room : exits
+```
+
+#### 1.4 测试用例
+
+改进只改变命令的分派方式，不改变游戏的外部行为，因此测试重点是确认三件事：注册表中的命令仍能正确执行、非法输入仍得到原有提示、`Parser` 的合法性判断与 `help` 输出确实同源。测试代码位于 `test/cn/edu/whut/sept/zuul/CommandDispatchTest.java`，为保持工程“无第三方依赖”，没有引入 JUnit，而是用一个 `main` 方法执行断言，全部通过时退出码为 0。
+
+运行方式：
+
+```bash
+javac -encoding UTF-8 -d out/test \
+      src/cn/edu/whut/sept/zuul/*.java \
+      test/cn/edu/whut/sept/zuul/CommandDispatchTest.java
+java -cp out/test cn.edu.whut.sept.zuul.CommandDispatchTest
+```
+
+测试分为三层：
+
+- **解析层（T01–T05）**：直接测试 `Parser` 的命令词校验、切词与空输入处理；其中 T05 先向命令集合加入新词再解析，验证 `Parser` 持有的是注册表的活视图而非副本。
+- **模型层（T06）**：测试 `Room` 的出口登记、查询与描述输出，确认重构未影响房间模型。
+- **分派回归（T07–T13）**：通过重定向标准输入/输出，用脚本驱动 `Game.play()` 走完整主循环，真实经过 `handlers` 查表和处理器调用，覆盖 `go`、`help`、`quit` 与未知命令。核心驱动代码如下：
+
+```java
+private static String runSession(String input)
+{
+    InputStream originalIn = System.in;
+    PrintStream originalOut = System.out;
+    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    try {
+        System.setIn(new ByteArrayInputStream(input.getBytes(StandardCharsets.UTF_8)));
+        System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+        new Game().play();
+    }
+    finally {
+        System.setIn(originalIn);
+        System.setOut(originalOut);
+    }
+    return buffer.toString(StandardCharsets.UTF_8);
+}
+```
+
+这样无需把 `Game` 的私有方法暴露给测试，测试仍然只依赖公开入口，属于黑盒回归。
+
+| 编号 | 测试项 | 输入 / 前置条件 | 预期结果 | 结果 |
+| --- | --- | --- | --- | --- |
+| T01 | `Parser` 接受注册命令词 | 命令集 `{go, quit, help}`，输入 `go east` | `commandWord=go`、`secondWord=east`、`isUnknown=false` | 通过 |
+| T02 | `Parser` 拒绝未注册命令词 | 同上，输入 `dance` | `isUnknown=true`、`commandWord=null` | 通过 |
+| T03 | `Parser` 只保留前两个单词 | 输入 `go east north` | `secondWord=east`，`north` 被忽略 | 通过 |
+| T04 | `Parser` 处理空行 | 输入空行 | `isUnknown=true` | 通过 |
+| T05 | `Parser` 共享注册表活视图 | 空集合；输入 `look`，向集合加入 `look` 后再输入 `look` | 第一次未知，第二次 `commandWord=look` | 通过 |
+| T06 | `Room` 登记并查询出口 | `outside.setExit("east", theater)` | `getExit("east")==theater`、`getExit("west")==null`，长描述含 `Exits: east` | 通过 |
+| T07 | `go` 命中出口 | 会话输入 `go east`、`quit` | 输出 `in a lecture theater` 与 `Exits: west` | 通过 |
+| T08 | `go` 缺少方向 | 会话输入 `go`、`quit` | 输出 `Go where?` | 通过 |
+| T09 | `go` 指向不存在的出口 | 会话输入 `go north`、`quit` | 输出 `There is no door!` | 通过 |
+| T10 | 未知命令分派 | 会话输入 `dance`、`quit` | 输出 `I don't know what you mean...` | 通过 |
+| T11 | `help` 输出注册顺序 | 会话输入 `help`、`quit` | 输出 `go  quit  help`（`LinkedHashMap` 注册顺序） | 通过 |
+| T12 | `quit` 带多余参数 | 会话输入 `quit now`、`quit` | 先输出 `Quit what?` 且游戏继续，第二次 `quit` 才输出 `Good bye.` | 通过 |
+| T13 | `quit` 正常退出 | 会话输入 `quit` | 主循环结束并输出 `Good bye.`，不出现 `Quit what?` | 通过 |
+
+实际运行结果：
+
+```text
+[PASS] T01 Parser 接受注册表内的命令词
+[PASS] T02 Parser 拒绝未注册的命令词
+...
+[PASS] T13 quit 无参数时结束主循环
+
+Tests run: 13, passed: 13, failed: 0
+```
+
+13 条用例全部通过（13/13，失败 0 条）。测试结论：
+
+1. 重构前后外部行为一致：`go`、`help`、`quit` 的正常与异常路径输出均与改进前相同；
+2. `Parser` 的命令词集合确实是 `handlers.keySet()` 的活视图（T05），合法性判断与 `help` 输出不会出现两套清单；
+3. `help` 的命令词顺序由 `LinkedHashMap` 保证（T11），仍为 `go  quit  help`；
+4. 新增命令时，只要在 `registerCommands()` 中注册，就会同时获得“可解析、可执行、可显示”三项能力，符合 1.2 的改进目标。
