@@ -13,7 +13,9 @@
  */
 package cn.edu.whut.sept.zuul;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +30,8 @@ public class Game
     private final Random random;
     /** 全部房间，建图时按固定顺序登记，供随机选择初始房间. */
     private final List<Room> rooms = new ArrayList<>();
+    /** 玩家走过的房间历史，栈顶为上一个房间，用于 back 命令逐层回退. */
+    private final Deque<Room> roomHistory = new ArrayDeque<>();
     /** 命令词到处理器的注册表，按注册顺序保存以保证 help 输出稳定. */
     private final Map<String, CommandHandler> handlers = new LinkedHashMap<>();
 
@@ -63,6 +67,10 @@ public class Game
     {
         handlers.put("go", (command, game) -> {
             goRoom(command);
+            return false;
+        });
+        handlers.put("back", (command, game) -> {
+            goBack(command);
             return false;
         });
         handlers.put("quit", (command, game) -> quit(command));
@@ -216,9 +224,33 @@ public class Game
             System.out.println("There is no door!");
         }
         else {
+            // 记录离开的房间，供 back 命令回退。
+            roomHistory.push(currentRoom);
             currentRoom = nextRoom;
             System.out.println(currentRoom.getLongDescription());
         }
+    }
+
+    /**
+     * 执行back指令，回到上一个走过的房间.
+     *
+     * <p>房间历史由 {@link #goRoom(Command)} 在每次成功移动前压栈，因此连续
+     * 使用 back 可以逐层回退，直到回到本局起点；起点没有更早的房间时给出提示。</p>
+     */
+    private void goBack(Command command)
+    {
+        if (command.hasSecondWord()) {
+            System.out.println("Back what?");
+            return;
+        }
+
+        if (roomHistory.isEmpty()) {
+            System.out.println("You are at the start of your journey.");
+            return;
+        }
+
+        currentRoom = roomHistory.pop();
+        System.out.println(currentRoom.getLongDescription());
     }
 
     /**

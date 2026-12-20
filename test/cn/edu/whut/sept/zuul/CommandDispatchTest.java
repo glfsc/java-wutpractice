@@ -175,7 +175,7 @@ public final class CommandDispatchTest
     {
         String output = runSession("help\nquit\n");
         assertContains(output, "Your command words are:", "help 应输出命令列表标题");
-        assertContains(output, "go  quit  help", "help 应按注册顺序输出命令词");
+        assertContains(output, "go  back  quit  help", "help 应按注册顺序输出命令词");
     }
 
     private static void quitWithArgumentKeepsPlaying()

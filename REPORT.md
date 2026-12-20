@@ -552,3 +552,120 @@ Tests run: 3, passed: 3, failed: 0
 1. 初始房间已由固定 `outside` 改为从五个房间中随机选择；
 2. 通过注入 `FixedRoomRandom`，随机行为在测试中完全可重复，T07–T13 的既有断言无需改变语义；
 3. `Game()` 的原有调用方式保持兼容，控制台入口 `Main` 无需修改。
+
+### 2、back 命令
+
+#### 2.1 需求分析
+
+`go` 命令只能向出口方向前进，玩家一旦走错或想重新查看上一个房间，只能绕路返回。任务要求新增 `back` 命令：输入后进入上一个走过的房间。为了支持连续回退，不能只保存一个 `previousRoom`，而应保存一条完整的移动历史。
+
+#### 2.2 设计思路
+
+在 `Game` 中使用双端队列 `Deque<Room>` 作为房间历史栈：
+
+- 每次 `go` 成功进入新房间前，把“离开的房间”压入栈顶；
+- `back` 从栈顶弹出一个房间并进入，实现“回到上一个房间”；
+- 连续使用 `back` 会按相反顺序逐层回退，直到历史栈为空；
+- 历史为空时输出 `You are at the start of your journey.`，不改变当前房间；
+- `back` 不接受额外参数，输入 `back xxx` 时输出 `Back what?`，与 `quit now` 的参数校验风格保持一致。
+
+把历史记录放在 `Game` 而不是 `Room` 中，是因为“走过哪些房间”属于一次游戏会话的状态，而不是房间自身的属性。
+
+#### 2.3 实现内容
+
+`Game` 新增历史栈字段：
+
+```java
+/** 玩家走过的房间历史，栈顶为上一个房间，用于 back 命令逐层回退. */
+private final Deque<Room> roomHistory = new ArrayDeque<>();
+```
+
+注册 `back` 命令，注册位置紧跟 `go`，使 `help` 输出为 `go  back  quit  help`：
+
+```java
+handlers.put("back", (command, game) -> {
+    goBack(command);
+    return false;
+});
+```
+
+`goRoom()` 在成功移动前压栈：
+
+```java
+else {
+    // 记录离开的房间，供 back 命令回退。
+    roomHistory.push(currentRoom);
+    currentRoom = nextRoom;
+    System.out.println(currentRoom.getLongDescription());
+}
+```
+
+`goBack()` 完成回退与边界处理：
+
+```java
+private void goBack(Command command)
+{
+    if (command.hasSecondWord()) {
+        System.out.println("Back what?");
+        return;
+    }
+
+    if (roomHistory.isEmpty()) {
+        System.out.println("You are at the start of your journey.");
+        return;
+    }
+
+    currentRoom = roomHistory.pop();
+    System.out.println(currentRoom.getLongDescription());
+}
+```
+
+新增测试工具 `GameSessionRunner`，统一用脚本化标准输入驱动 `Game.play()` 并捕获输出，默认从 `outside` 开始；`BackCommandTest` 基于它编写三个用例。原有 T11 的 `help` 期望同步改为 `go  back  quit  help`。
+
+#### 2.4 测试用例
+
+运行方式（在工程根目录下执行）：
+
+```bash
+javac -encoding UTF-8 -d out/test \
+      src/cn/edu/whut/sept/zuul/*.java \
+      test/cn/edu/whut/sept/zuul/*.java
+java -cp out/test cn.edu.whut.sept.zuul.BackCommandTest
+```
+
+| 编号 | 测试项 | 输入 / 前置条件 | 预期结果 | 结果 |
+| --- | --- | --- | --- | --- |
+| T19 | `go` 之后 `back` 回到上一房间 | 会话输入 `go east`、`back`、`quit` | 先进入剧场，随后重新输出 outside 描述，不出现起点提示 | 通过 |
+| T20 | 起点直接 `back` 给出提示 | 会话输入 `back`、`quit` | 输出 `You are at the start of your journey.` | 通过 |
+| T21 | 连续 `back` 逐层回退 | 路线 outside → theater → outside → lab，再连续 4 次 `back` | 依次回到 outside、theater、outside，最后输出起点提示 | 通过 |
+
+实际运行结果：
+
+```text
+[PASS] T19 go 之后 back 回到上一房间
+[PASS] T20 起点直接 back 给出提示
+[PASS] T21 连续 back 逐层回退直到起点
+
+Tests run: 3, passed: 3, failed: 0
+```
+
+回归运行 `CommandDispatchTest`（13/13，含更新后的 T11）、`RandomStartTest`（3/3）、`InputEofTest`（2/2）全部通过。
+
+控制台演示（随机从 campus pub 开局）：
+
+```text
+You are in the campus pub.
+Exits: east
+> You are outside the main entrance of the university.
+Exits: east south west
+> You are in the campus pub.
+Exits: east
+> Thank you for playing.  Good bye.
+```
+
+测试结论：
+
+1. `go` 成功移动会把旧房间压栈，`back` 能回到上一房间；
+2. 历史栈支持连续回退，且回退顺序与移动顺序相反；
+3. 历史为空与带参数两种异常路径都有明确提示，不会破坏当前游戏状态；
+4. `back` 已加入命令注册表，`help` 能自动列出，无需维护第二份命令清单。
