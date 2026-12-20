@@ -13,7 +13,8 @@
  *   <li>{@link cn.edu.whut.sept.zuul.CommandHandler} —— 命令处理器接口；</li>
  *   <li>{@link cn.edu.whut.sept.zuul.Command} —— 命令值对象；</li>
  *   <li>{@link cn.edu.whut.sept.zuul.Room} —— 房间模型；</li>
- *   <li>{@link cn.edu.whut.sept.zuul.GameMap} —— 已探索房间的网格布局与地图渲染。</li>
+ *   <li>{@link cn.edu.whut.sept.zuul.GameMap} —— 已探索房间的网格布局与地图渲染；</li>
+ *   <li>{@link cn.edu.whut.sept.zuul.WebServer} —— 图形界面的本地 HTTP API 与静态资源服务。</li>
  * </ul>
  *
  * @author Michael Kölling and David J. Barnes

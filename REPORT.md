@@ -811,3 +811,187 @@ Tests run: 3, passed: 3, failed: 0
 2. 只有已探索房间及其连接会出现在地图中，未知房间不会提前泄露；
 3. 当前房间标记会随 `go`、`back` 更新，已探索结构不会因回退而丢失；
 4. `GameMap` 已同时提供结构化节点与边，后续 React 地图可以直接复用，不必重新实现探索规则。
+
+### 4、React 图形界面
+
+#### 4.1 需求与架构
+
+文本命令已经支持随机开局、`back` 和 `whereami`，但所有交互仍集中在终端。本项扩充要求基于 React 实现一个基础图形界面，让玩家可以通过按钮和输入框完成同样的操作，并把 `whereami` 的文本地图升级为可交互的图形地图。
+
+界面没有另写一套游戏逻辑，而是保持 Java 为唯一逻辑源：
+
+```mermaid
+flowchart LR
+    U[浏览器<br/>React 组件] -->|GET /|WS[WebServer]
+    U -->|POST /api/new|WS
+    U -->|POST /api/command|WS
+    WS -->|执行命令|G[Game]
+    G -->|解析输入|P[Parser]
+    G -->|房间与探索状态|M[GameMap]
+    G -->|出口与描述|R[Room]
+    WS -->|托管 gui/dist|U
+```
+
+- 后端新增 `WebServer`，使用 JDK 自带的 `com.sun.net.httpserver.HttpServer`，不增加第三方 Java 依赖；
+- 前端位于 `gui/`，使用 Vite + React 18，开发时通过 Vite 代理访问 8080，生产构建后由 Java 服务器直接托管 `gui/dist`；
+- 当前为单机单人会话，服务器保存一局游戏状态；所有 API 处理器串行访问该状态，避免并发请求交错修改房间。
+
+#### 4.2 后端改造
+
+##### 4.2.1 把游戏输出变为可捕获的流
+
+`Game` 原来直接调用 `System.out.println()`，Web 请求无法取得命令输出。改进后增加一个可替换的输出流：
+
+```java
+private PrintStream out = System.out;
+```
+
+所有游戏文本改写为 `out.println(...)`。新增 `execute(String)`，在命令执行期间把 `out` 临时替换为内存缓冲区，执行结束后恢复：
+
+```java
+public synchronized String execute(String inputLine)
+{
+    ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+    PrintStream original = out;
+    out = new PrintStream(buffer, true, StandardCharsets.UTF_8);
+    try {
+        if (finished) {
+            out.println("The game is over. Start a new game.");
+        }
+        else {
+            processCommand(parser.parseLine(inputLine));
+        }
+    }
+    finally {
+        out = original;
+    }
+    return buffer.toString(StandardCharsets.UTF_8);
+}
+```
+
+这样浏览器拿到的 `output` 与控制台版本完全同源，`go`、`back`、`whereami`、`help` 等命令不需要为 Web 再实现一遍。`Parser` 同时抽出 `parseLine(String)`，控制台的 `getCommand()` 与 Web 的 `execute()` 共用切词和命令词校验。
+
+##### 4.2.2 Web API
+
+`WebServer` 提供以下接口：
+
+| 方法 | 路径 | 请求 | 响应 |
+| --- | --- | --- | --- |
+| `POST` | `/api/new` | 空请求体 | 新开一局，返回欢迎信息与初始状态 |
+| `POST` | `/api/command` | 纯文本命令行，如 `go east` | 本次命令输出与最新状态 |
+| `GET` | `/api/state` | 无 | 当前房间、出口、已探索地图 |
+| `GET` | `/`、`/assets/*` | 无 | `gui/dist` 中的 React 构建产物 |
+
+状态 JSON 包含：
+
+- `output`：本次命令输出，换行等字符已转义；
+- `done`：本局是否结束；
+- `room`：当前房间名称、描述、排序后的出口及目标房间；
+- `map`：`total`、`explored`、已探索节点 `nodes`（`id/name/x/y/current`）与连接 `edges`（`from/to/direction`）。
+
+`map` 直接来自 `GameMap.visibleNodes()` / `visibleEdges()`，因此文本 `whereami` 与图形地图共享同一套“已探索”规则。静态资源处理对路径做 `normalize()` 并校验仍位于 `gui/dist` 下，防止目录穿越；`gui/dist` 未构建时返回明确的构建提示。
+
+#### 4.3 前端实现
+
+React 组件划分：
+
+| 文件 | 职责 |
+| --- | --- |
+| `gui/src/App.jsx` | 会话状态、命令发送、日志与错误处理 |
+| `gui/src/components/RoomPanel.jsx` | 当前房间、描述、出口按钮 |
+| `gui/src/components/MapView.jsx` | 已探索房间的图形地图、连接线、当前位置高亮 |
+| `gui/src/components/LogPanel.jsx` | 命令输出日志与自动滚动 |
+| `gui/src/api.js` | `/api/new`、`/api/command` 请求封装 |
+
+界面功能：
+
+1. **出口按钮**：每个出口显示方向、中文方位和目标房间，点击即发送 `go <direction>`；
+2. **命令输入框**：支持任意命令，回车或点击“执行”提交；
+3. **快捷按钮**：返回上一房间（`back`）、我在哪（`whereami`）、帮助（`help`）、结束本局（`quit`）；
+4. **图形地图**：按 `x/y` 坐标绝对定位房间节点，SVG 绘制已探索连接，当前房间高亮并标注“你在这里”，未探索房间不显示；
+5. **输出日志**：保留本次会话的命令与输出，自动滚动到底部；
+6. **新游戏**：重新调用 `/api/new`，随机分配初始房间并清空日志与地图进度；
+7. **结束状态**：`done=true` 后禁用出口、输入框和快捷按钮，只保留“新游戏”。
+
+实际界面（已探索 5/5 房间，当前位置 Pub）：
+
+![React 图形界面](assets/gui.png)
+
+#### 4.4 构建与运行
+
+生产模式（Java 服务器托管构建产物）：
+
+```bash
+cd gui
+npm install
+npm run build
+cd ..
+
+javac -encoding UTF-8 -d out/web src/cn/edu/whut/sept/zuul/*.java
+java -cp out/web cn.edu.whut.sept.zuul.WebServer 8080
+```
+
+浏览器打开 `http://localhost:8080/`。
+
+开发模式（Vite 热更新，API 代理到 8080）：
+
+```bash
+# 终端 1
+java -cp out/web cn.edu.whut.sept.zuul.WebServer 8080
+
+# 终端 2
+cd gui
+npm run dev
+```
+
+浏览器打开 `http://localhost:5173/`。
+
+#### 4.5 测试与验收
+
+新增 `WebApiTest.java`，在系统分配的空闲端口启动服务器，使用 `HttpURLConnection` 调用真实 HTTP 接口：
+
+| 编号 | 测试项 | 请求 / 前置条件 | 预期结果 | 结果 |
+| --- | --- | --- | --- | --- |
+| T25 | 新游戏接口 | `POST /api/new` | 房间为 Outside，`explored=1`，`done=false` | 通过 |
+| T26 | 移动后状态同步 | `POST /api/command`，正文 `go east` | 房间变为 Theater，地图包含 Outside 与 Theater | 通过 |
+| T27 | 地图命令输出 | 正文 `whereami` | `output` 含 `Explored 2/5 rooms` | 通过 |
+| T28 | 回退接口 | 正文 `back` | 房间回到 Outside，已探索数仍为 2 | 通过 |
+| T29 | 未知命令、退出与结束后状态 | `dance`、`quit`、`go east` | 未知命令提示；`done=true`；结束后命令提示重新开始 | 通过 |
+
+实际运行结果：
+
+```text
+[PASS] T25 /api/new 返回初始房间与 1 个地图节点
+[PASS] T26 go east 后房间与地图同步更新
+[PASS] T27 whereami 输出探索进度
+[PASS] T28 back 返回上一房间
+[PASS] T29 未知命令、quit 与结束后状态
+
+Tests run: 5, passed: 5, failed: 0
+```
+
+浏览器手工验收（Java 服务器 + 生产构建）：
+
+1. 打开页面自动新开一局，多次“新游戏”观察到 Pub、Lab、Office 等不同起点；
+2. 点击北/东/南出口，房间标题、描述、出口按钮与地图同步更新；
+3. 点击“返回上一房间”，房间与当前标记回退，已探索结构保留；
+4. 点击“我在哪”，日志输出 ASCII 地图，右侧图形地图保持同步；
+5. 点击“帮助”，日志显示 `go  back  whereami  quit  help`；
+6. 命令框输入 `go east` 后回车或点击“执行”，命令成功执行；
+7. 点击“结束本局”，状态变为“本局已结束”，所有游戏控件禁用；
+8. 点击“新游戏”，日志、地图和探索进度重置，随机分配新起点。
+
+完整回归共 29 条用例：`CommandDispatchTest` 13/13、`InputEofTest` 2/2、`RandomStartTest` 3/3、`BackCommandTest` 3/3、`WhereAmITest` 3/3、`WebApiTest` 5/5，全部通过。上述用例在 JDK 13 与 JDK 24 环境下均重新编译运行通过，覆盖课程环境常见的 Java 版本。
+
+### 5、任务三小结
+
+任务三在 `feature/task3-expansion` 分支上按功能分步实现，每项功能独立提交并同步更新本报告：
+
+| 功能 | 主要改动 | 测试 |
+| --- | --- | --- |
+| 随机初始房间 | `Game` 注入 `Random`，从五个房间中随机选起点 | T16–T18 |
+| `back` 命令 | `Deque<Room>` 历史栈，支持逐层回退 | T19–T21 |
+| `whereami` 命令 | `GameMap` 网格布局、已探索集合、ASCII 地图与结构化节点/边 | T22–T24 |
+| React 图形界面 | 输出流捕获、`parseLine`、`WebServer` JSON API、Vite + React 界面 | T25–T29 |
+
+四项扩充都没有改变原有命令的外部行为：T01–T15 全部回归通过；同时新增了可注入随机数、会话驱动、地图断言和 HTTP 集成测试等测试手段，使新功能可以独立验证。图形界面复用 Java 游戏逻辑与 `GameMap` 探索数据，没有形成第二套规则；后续继续扩展物品、玩家或网络多人模式时，只需在 `Game`/`GameMap` 上增加能力，再通过 `WebServer` 暴露即可。
