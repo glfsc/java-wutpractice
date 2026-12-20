@@ -13,22 +13,43 @@
  */
 package cn.edu.whut.sept.zuul;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Random;
 
 public class Game
 {
     private Parser parser;
     private Room currentRoom;
+    /** 随机数源，用于分配初始房间；可由测试注入固定序列. */
+    private final Random random;
+    /** 全部房间，建图时按固定顺序登记，供随机选择初始房间. */
+    private final List<Room> rooms = new ArrayList<>();
     /** 命令词到处理器的注册表，按注册顺序保存以保证 help 输出稳定. */
     private final Map<String, CommandHandler> handlers = new LinkedHashMap<>();
 
     /**
-     * 创建游戏并初始化内部数据、命令注册表和解析器.
+     * 创建游戏，使用系统随机数源分配初始房间.
      */
     public Game()
     {
+        this(new Random());
+    }
+
+    /**
+     * 创建游戏，并使用指定的随机数源分配初始房间.
+     *
+     * <p>该构造器是测试注入点：传入固定行为的 {@link Random} 即可让开局房间
+     * 可预测，从而稳定地回归测试移动类命令。</p>
+     *
+     * @param random 随机数源
+     */
+    public Game(Random random)
+    {
+        this.random = random;
         createRooms();
         registerCommands();
         parser = new Parser(handlers.keySet());
@@ -52,11 +73,13 @@ public class Game
     }
 
     /**
-     * 创建所有房间对象并连接其出口用以构建迷宫.
+     * 创建所有房间对象并连接其出口用以构建迷宫，然后随机选取初始房间.
      */
     private void createRooms()
     {
         Room outside, theater, pub, lab, office;
+
+        rooms.clear();
 
         // create the rooms
         outside = new Room("outside the main entrance of the university");
@@ -79,7 +102,23 @@ public class Game
 
         office.setExit("west", lab);
 
-        currentRoom = outside;  // start game outside
+        // 登记全部房间后随机分配开局房间，不再固定从 outside 开始。
+        rooms.add(outside);
+        rooms.add(theater);
+        rooms.add(pub);
+        rooms.add(lab);
+        rooms.add(office);
+        currentRoom = rooms.get(random.nextInt(rooms.size()));
+    }
+
+    /**
+     * 返回玩家当前所在的房间.
+     *
+     * @return 当前房间
+     */
+    public Room getCurrentRoom()
+    {
+        return currentRoom;
     }
 
     /**

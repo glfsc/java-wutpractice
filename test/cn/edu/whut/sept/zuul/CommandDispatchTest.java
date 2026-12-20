@@ -10,6 +10,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 
 /**
@@ -194,8 +195,11 @@ public final class CommandDispatchTest
 
     // ---------------------------------------------------------------- 测试工具
 
-    /**
-     * 用给定输入执行一场完整游戏会话并捕获全部标准输出。
+/**
+     * 用给定输入执行一场完整游戏会话并捕获全部标准输出.
+     *
+     * <p>初始房间已改为随机分配，这里注入固定返回 0 的随机数源，
+     * 使每场回归会话都从 outside 开始，保持原有断言稳定。</p>
      *
      * @param input 逐行输入的命令脚本
      * @return 游戏输出的文本
@@ -208,7 +212,7 @@ public final class CommandDispatchTest
         try {
             System.setIn(input(input));
             System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
-            new Game().play();
+            new Game(new FixedRoomRandom(0)).play();
         }
         finally {
             System.setIn(originalIn);

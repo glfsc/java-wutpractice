@@ -454,3 +454,101 @@ Thank you for playing.  Good bye.
 1. 输入结束已从“未捕获异常”变为“正常退出路径”，告别语与退出码均符合预期；
 2. `Parser` 的契约没有被削弱，EOF 仍由解析层报告，退出策略集中在 `Game`；
 3. 正常 `quit` 路径未受影响，T13 回归通过。
+
+## 任务三：功能扩充
+
+任务二完成命令注册表重构与标准输入结束处理改进后，本任务在功能分支 `feature/task3-expansion` 上继续扩充游戏功能。四项扩充按“实现—测试—验收—提交”的顺序分步完成，每项功能独立提交，并同步更新本报告。
+
+### 1、随机初始房间
+
+#### 1.1 需求分析
+
+改进前，`Game.createRooms()` 的最后一行固定为 `currentRoom = outside;`，无论玩家开局多少次，都从“大学正门外”开始。这样每次游戏的起点完全相同，探索路线固定，降低了重玩价值。
+
+本次扩充要求：玩家开始新游戏时，从全部房间中随机分配一个作为初始房间，而不是固定进入 `outside`。同时，随机行为不能破坏已有测试的可重复性——移动类命令的回归用例仍需要一个确定的起点。
+
+#### 1.2 设计思路
+
+把“随机数来源”从 `Game` 内部的具体实现中抽离出来：
+
+- `Game` 持有一个 `Random` 字段，构造时由调用方提供；
+- 无参构造器 `Game()` 使用 `new Random()`，保持原有调用方式不变；
+- 新增 `Game(Random random)` 构造器作为测试注入点，测试传入固定行为的随机数源，即可让开局房间可预测；
+- `createRooms()` 把五个房间按固定顺序登记到 `List<Room>`，再用 `random.nextInt(rooms.size())` 选取下标；
+- 新增 `getCurrentRoom()` 公开当前房间，供测试以及后续图形界面读取状态。
+
+这样，随机策略集中在“选择下标”一处，房间创建与连接逻辑不变；测试也不再依赖真实随机数，避免偶发失败。
+
+#### 1.3 实现内容
+
+`Game` 新增字段与构造器：
+
+```java
+/** 随机数源，用于分配初始房间；可由测试注入固定序列. */
+private final Random random;
+/** 全部房间，建图时按固定顺序登记，供随机选择初始房间. */
+private final List<Room> rooms = new ArrayList<>();
+
+public Game()
+{
+    this(new Random());
+}
+
+public Game(Random random)
+{
+    this.random = random;
+    createRooms();
+    registerCommands();
+    parser = new Parser(handlers.keySet());
+}
+```
+
+`createRooms()` 在完成房间创建与出口连接后，登记房间并随机选择起点：
+
+```java
+rooms.add(outside);
+rooms.add(theater);
+rooms.add(pub);
+rooms.add(lab);
+rooms.add(office);
+currentRoom = rooms.get(random.nextInt(rooms.size()));
+```
+
+`printWelcome()` 原本就输出 `currentRoom.getLongDescription()`，因此欢迎信息会自动显示随机选中的房间，无需额外修改。
+
+测试侧新增 `FixedRoomRandom`，其 `nextInt(int bound)` 始终返回构造时指定的下标。原有 `CommandDispatchTest.runSession()` 改为 `new Game(new FixedRoomRandom(0))`，使 T07–T13 仍从 `outside` 开始，保持回归断言稳定。新增测试文件 `RandomStartTest.java`，覆盖三个用例。
+
+#### 1.4 测试用例
+
+运行方式（在工程根目录下执行）：
+
+```bash
+javac -encoding UTF-8 -d out/test \
+      src/cn/edu/whut/sept/zuul/*.java \
+      test/cn/edu/whut/sept/zuul/*.java
+java -cp out/test cn.edu.whut.sept.zuul.RandomStartTest
+```
+
+| 编号 | 测试项 | 输入 / 前置条件 | 预期结果 | 结果 |
+| --- | --- | --- | --- | --- |
+| T16 | 固定索引 0 时从 outside 开始 | `new Game(new FixedRoomRandom(0))` | 当前房间描述为 `outside the main entrance of the university` | 通过 |
+| T17 | 固定索引 4 时从 office 开始 | `new Game(new FixedRoomRandom(4))` | 当前房间描述为 `in the computing admin office` | 通过 |
+| T18 | 默认随机开局落在已知房间 | `new Game()` | 当前房间描述属于五个已知房间之一 | 通过 |
+
+实际运行结果：
+
+```text
+[PASS] T16 固定索引 0 时从 outside 开始
+[PASS] T17 固定索引 4 时从 office 开始
+[PASS] T18 默认随机开局落在五个已知房间之一
+
+Tests run: 3, passed: 3, failed: 0
+```
+
+回归运行 `CommandDispatchTest`（13/13）与 `InputEofTest`（2/2）全部通过。另以默认构造器连续启动游戏 6 次，开局房间分别出现 `in the campus pub`、`in a lecture theater`、`in the computing admin office` 等不同结果，确认随机分配生效。
+
+测试结论：
+
+1. 初始房间已由固定 `outside` 改为从五个房间中随机选择；
+2. 通过注入 `FixedRoomRandom`，随机行为在测试中完全可重复，T07–T13 的既有断言无需改变语义；
+3. `Game()` 的原有调用方式保持兼容，控制台入口 `Main` 无需修改。
