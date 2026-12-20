@@ -669,3 +669,145 @@ Exits: east
 2. 历史栈支持连续回退，且回退顺序与移动顺序相反；
 3. 历史为空与带参数两种异常路径都有明确提示，不会破坏当前游戏状态；
 4. `back` 已加入命令注册表，`help` 能自动列出，无需维护第二份命令清单。
+
+### 3、whereami 命令
+
+#### 3.1 需求分析
+
+文本冒险游戏只有房间描述和出口方向，玩家走几个房间后很容易失去方位感。任务要求新增 `whereami` 命令：显示已经探索过的房间结构，并标注玩家当前所在的房间。现阶段先给出文本地图效果，后续由 React 图形界面中的可交互地图替代。
+
+#### 3.2 设计思路
+
+把“房间模型”“地图布局”“地图渲染”三件事分开：
+
+- `Room` 增加简短名称（`Outside`、`Theater`、`Pub`、`Lab`、`Office`），完整描述保持不变；地图标签比完整描述短，才能放进固定宽度的房间框。
+- 新增 `GameMap`，负责：
+  - 登记每个房间在网格中的坐标；
+  - 只挑选出已探索房间及其之间的连接；
+  - 用字符网格绘制 `+---+` 房间框、`---`/`|` 连接线和当前房间的 `*` 标记；
+  - 同时提供 `visibleNodes()` / `visibleEdges()` 结构化数据，供图形界面复用同一套探索与布局规则。
+- `Game` 维护 `Set<Room> visited`，在开局、`go` 成功移动、`back` 回退时把房间加入集合。
+- 地图布局固定为：Outside 居中，Pub 在西侧，Theater 在北侧，Lab 在南侧，Office 在 Lab 东侧。布局只描述相对位置，实际可通行关系仍由 `Room.exits` 决定。
+
+这样，文本地图与后续图形地图共享“哪些房间可见、哪些连接可见”的数据，不会出现两套探索逻辑。
+
+#### 3.3 实现内容
+
+`Room` 增加短名与出口只读视图：
+
+```java
+private final String name;
+
+public Room(String name, String description)
+{
+    this.name = name;
+    this.description = description;
+    exits = new HashMap<>();
+}
+
+public String getName()
+{
+    return name;
+}
+
+public Map<String, Room> getExits()
+{
+    return Collections.unmodifiableMap(exits);
+}
+```
+
+`Game.createRooms()` 创建带短名的房间，并登记地图布局：
+
+```java
+outside = new Room("Outside", "outside the main entrance of the university");
+theater = new Room("Theater", "in a lecture theater");
+pub = new Room("Pub", "in the campus pub");
+lab = new Room("Lab", "in a computing lab");
+office = new Room("Office", "in the computing admin office");
+...
+map.place(outside, 1, 1);
+map.place(pub, 0, 1);
+map.place(theater, 1, 0);
+map.place(lab, 1, 2);
+map.place(office, 2, 2);
+
+visited.clear();
+visited.add(currentRoom);
+```
+
+`goRoom()` 与 `goBack()` 在改变当前房间后更新探索集合：
+
+```java
+currentRoom = nextRoom;
+visited.add(currentRoom);
+```
+
+注册 `whereami` 命令：
+
+```java
+handlers.put("whereami", (command, game) -> {
+    System.out.println(map.render(visited, currentRoom));
+    return false;
+});
+```
+
+`GameMap.render()` 的核心步骤：
+
+1. 从全部布局节点中筛出 `visited` 中的房间，得到可见节点；
+2. 遍历可见房间的出口，只保留目标也已探索的连接，并按无向边去重；
+3. 以可见节点的最小/最大行列确定画布范围，逐格绘制房间框与连接线；
+4. 当前房间的名称右侧写入 `*`；
+5. 去掉行尾空格和画布首尾空行后输出。
+
+输出示例（从 outside 向东进入 theater 后执行 `whereami`）：
+
+```text
+Explored 2/5 rooms.  (* = you are here)
+
++---------------+
+|  Theater    * |
++---------------+
+        |
+        |
++---------------+
+|  Outside      |
++---------------+
+```
+
+未探索的 Pub、Lab、Office 不会出现在地图中；之后探索到新房间时，框和连接线会逐步补全。
+
+#### 3.4 测试用例
+
+运行方式（在工程根目录下执行）：
+
+```bash
+javac -encoding UTF-8 -d out/test \
+      src/cn/edu/whut/sept/zuul/*.java \
+      test/cn/edu/whut/sept/zuul/*.java
+java -cp out/test cn.edu.whut.sept.zuul.WhereAmITest
+```
+
+| 编号 | 测试项 | 输入 / 前置条件 | 预期结果 | 结果 |
+| --- | --- | --- | --- | --- |
+| T22 | 初始地图只显示当前房间 | 会话输入 `whereami`、`quit` | 输出 `Explored 1/5 rooms`，只有带 `*` 的 Outside，其他房间不出现 | 通过 |
+| T23 | 移动后地图扩展并绘制连接 | 会话输入 `go east`、`whereami`、`quit` | 输出 `Explored 2/5 rooms`，Theater 带 `*`，Outside 无 `*`，两框之间出现竖线连接 | 通过 |
+| T24 | `back` 后当前标记更新且结构保留 | 会话输入 `go east`、`back`、`whereami`、`quit` | 仍为 `Explored 2/5 rooms`，Outside 带 `*`，Theater 保留且无 `*` | 通过 |
+
+实际运行结果：
+
+```text
+[PASS] T22 初始 whereami 只显示当前房间
+[PASS] T23 进入剧场后显示两间已探索房间与连接
+[PASS] T24 back 后当前标记更新且结构保留
+
+Tests run: 3, passed: 3, failed: 0
+```
+
+回归运行 `CommandDispatchTest`（13/13，含更新后的 T11）、`BackCommandTest`（3/3）、`RandomStartTest`（3/3）、`InputEofTest`（2/2）全部通过。
+
+测试结论：
+
+1. `whereami` 能按探索进度显示房间数量和房间框；
+2. 只有已探索房间及其连接会出现在地图中，未知房间不会提前泄露；
+3. 当前房间标记会随 `go`、`back` 更新，已探索结构不会因回退而丢失；
+4. `GameMap` 已同时提供结构化节点与边，后续 React 地图可以直接复用，不必重新实现探索规则。

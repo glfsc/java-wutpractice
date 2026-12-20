@@ -15,12 +15,15 @@ package cn.edu.whut.sept.zuul;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Random;
+import java.util.Set;
 
 public class Game
 {
@@ -32,6 +35,10 @@ public class Game
     private final List<Room> rooms = new ArrayList<>();
     /** 玩家走过的房间历史，栈顶为上一个房间，用于 back 命令逐层回退. */
     private final Deque<Room> roomHistory = new ArrayDeque<>();
+    /** 已探索房间集合，按首次进入顺序保存，供 whereami 渲染. */
+    private final Set<Room> visited = new LinkedHashSet<>();
+    /** 房间网格布局与文本地图渲染器. */
+    private final GameMap map = new GameMap();
     /** 命令词到处理器的注册表，按注册顺序保存以保证 help 输出稳定. */
     private final Map<String, CommandHandler> handlers = new LinkedHashMap<>();
 
@@ -73,6 +80,10 @@ public class Game
             goBack(command);
             return false;
         });
+        handlers.put("whereami", (command, game) -> {
+            System.out.println(map.render(visited, currentRoom));
+            return false;
+        });
         handlers.put("quit", (command, game) -> quit(command));
         handlers.put("help", (command, game) -> {
             printHelp();
@@ -88,13 +99,14 @@ public class Game
         Room outside, theater, pub, lab, office;
 
         rooms.clear();
+        map.clear();
 
         // create the rooms
-        outside = new Room("outside the main entrance of the university");
-        theater = new Room("in a lecture theater");
-        pub = new Room("in the campus pub");
-        lab = new Room("in a computing lab");
-        office = new Room("in the computing admin office");
+        outside = new Room("Outside", "outside the main entrance of the university");
+        theater = new Room("Theater", "in a lecture theater");
+        pub = new Room("Pub", "in the campus pub");
+        lab = new Room("Lab", "in a computing lab");
+        office = new Room("Office", "in the computing admin office");
 
         // initialise room exits
         outside.setExit("east", theater);
@@ -117,6 +129,16 @@ public class Game
         rooms.add(lab);
         rooms.add(office);
         currentRoom = rooms.get(random.nextInt(rooms.size()));
+
+        // 登记地图布局：Outside 居中，Pub 在西、Theater 在北、Lab 在南、Office 在东南。
+        map.place(outside, 1, 1);
+        map.place(pub, 0, 1);
+        map.place(theater, 1, 0);
+        map.place(lab, 1, 2);
+        map.place(office, 2, 2);
+
+        visited.clear();
+        visited.add(currentRoom);
     }
 
     /**
@@ -127,6 +149,26 @@ public class Game
     public Room getCurrentRoom()
     {
         return currentRoom;
+    }
+
+    /**
+     * 返回本局已探索的房间集合.
+     *
+     * @return 按首次进入顺序排列的只读房间集合
+     */
+    public Set<Room> getVisitedRooms()
+    {
+        return Collections.unmodifiableSet(visited);
+    }
+
+    /**
+     * 返回房间网格布局与地图渲染器.
+     *
+     * @return 游戏地图
+     */
+    public GameMap getMap()
+    {
+        return map;
     }
 
     /**
@@ -227,6 +269,7 @@ public class Game
             // 记录离开的房间，供 back 命令回退。
             roomHistory.push(currentRoom);
             currentRoom = nextRoom;
+            visited.add(currentRoom);
             System.out.println(currentRoom.getLongDescription());
         }
     }
@@ -250,6 +293,7 @@ public class Game
         }
 
         currentRoom = roomHistory.pop();
+        visited.add(currentRoom);
         System.out.println(currentRoom.getLongDescription());
     }
 
