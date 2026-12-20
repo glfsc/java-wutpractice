@@ -1,16 +1,15 @@
 import { useEffect, useState } from 'react'
 import { newGame, sendCommand } from './api'
-import RoomPanel from './components/RoomPanel'
+import RoomCaption from './components/RoomCaption'
 import MapView from './components/MapView'
-import LogPanel from './components/LogPanel'
-
-const LOG_LIMIT = 40
+import ControlDock from './components/ControlDock'
 
 export default function App() {
   const [state, setState] = useState(null)
-  const [entries, setEntries] = useState([])
+  const [started, setStarted] = useState(false)
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -23,10 +22,11 @@ export default function App() {
     if (busy) return
     setBusy(true)
     setError('')
+    setNotice('')
     try {
       const next = await newGame()
       setState(next)
-      setEntries([next.output.trim()].filter(Boolean))
+      setStarted(false)
       setInput('')
     } catch (cause) {
       setError(readError(cause))
@@ -37,21 +37,36 @@ export default function App() {
 
   async function runCommand(command) {
     const trimmed = command.trim()
-    if (!trimmed || busy) return
+    if (!trimmed || busy || !started) return
 
+    const previousRoom = state?.room?.name
     setBusy(true)
     setError('')
     try {
       const next = await sendCommand(trimmed)
+      const roomChanged = next.room?.name !== previousRoom
       setState(next)
-      const output = next.output.trim()
-      setEntries((previous) => [...previous, `> ${trimmed}`, output].filter(Boolean).slice(-LOG_LIMIT))
       setInput('')
+
+      if (next.done) {
+        setNotice('本局已结束。点击右上角「新游戏」重新开始。')
+      } else if (roomChanged) {
+        setNotice('')
+      } else if (trimmed === 'whereami') {
+        setNotice('已在地图上标记当前位置。')
+      } else {
+        setNotice(next.output.trim())
+      }
     } catch (cause) {
       setError(readError(cause))
     } finally {
       setBusy(false)
     }
+  }
+
+  function handleStart() {
+    setStarted(true)
+    setNotice('')
   }
 
   function handleSubmit(event) {
@@ -60,89 +75,47 @@ export default function App() {
   }
 
   const done = Boolean(state?.done)
-  const disabled = busy || done || !state
+  const status = done ? '本局已结束' : started ? '探索中' : state ? '准备开始' : '连接中'
 
   return (
-    <div className="app-shell">
-      <header className="app-header">
+    <div className="game-shell">
+      <header className="topbar">
         <div className="brand">
-          <p className="eyebrow">Software Engineering Practice</p>
-          <h1>World of Zuul</h1>
+          <p className="eyebrow">World of Zuul</p>
+          <h1>校园迷宫</h1>
         </div>
-        <div className="header-actions">
-          <span className={`status-pill ${done ? 'is-done' : ''}`}>
-            {done ? '本局已结束' : state ? '探索中' : '连接中'}
+        <div className="topbar-actions">
+          <span className={`status-pill ${done ? 'is-done' : started ? 'is-live' : ''}`}>
+            <span className="status-dot" aria-hidden="true" />
+            {status}
           </span>
-          <button className="button primary" onClick={startNewGame} disabled={busy}>
+          <button className="new-game-button" onClick={startNewGame} disabled={busy}>
             新游戏
           </button>
         </div>
       </header>
 
-      {error && <div className="error-banner" role="alert">{error}</div>}
-
-      <main className="layout">
-        <div className="column primary-column">
-          {state ? (
-            <RoomPanel
-              room={state.room}
-              disabled={disabled}
-              onExit={(direction) => runCommand(`go ${direction}`)}
-            />
-          ) : (
-            <section className="panel loading-panel">正在连接游戏服务…</section>
-          )}
-
-          <section className="panel command-panel">
-            <form className="command-form" onSubmit={handleSubmit}>
-              <label className="sr-only" htmlFor="command-input">命令输入</label>
-              <input
-                id="command-input"
-                className="command-input"
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault()
-                    runCommand(input)
-                  }
-                }}
-                placeholder="输入命令，例如 go east"
-                autoComplete="off"
-                disabled={disabled}
-              />
-              <button className="button" type="submit" disabled={disabled || !input.trim()}>
-                执行
-              </button>
-            </form>
-            <div className="quick-actions">
-              <button className="button ghost" onClick={() => runCommand('back')} disabled={disabled}>
-                返回上一房间
-              </button>
-              <button className="button ghost" onClick={() => runCommand('whereami')} disabled={disabled}>
-                我在哪
-              </button>
-              <button className="button ghost" onClick={() => runCommand('help')} disabled={disabled}>
-                帮助
-              </button>
-              <button className="button ghost danger" onClick={() => runCommand('quit')} disabled={disabled}>
-                结束本局
-              </button>
-            </div>
-          </section>
-
-          <LogPanel entries={entries} />
-        </div>
-
-        <div className="column secondary-column">
-          <MapView map={state?.map} />
-        </div>
+      <main className="stage">
+        <RoomCaption room={state?.room} started={started} done={done} />
+        <MapView map={state?.map} started={started} onStart={handleStart} />
+        <ControlDock
+          started={started}
+          done={done}
+          busy={busy}
+          input={input}
+          notice={notice}
+          onInputChange={setInput}
+          onSubmit={handleSubmit}
+          onCommand={runCommand}
+          onDismissNotice={() => setNotice('')}
+        />
       </main>
 
-      <footer className="app-footer">
-        <span>Java 后端 · React 前端</span>
-        <span>命令：go / back / whereami / help / quit</span>
-      </footer>
+      {error && (
+        <div className="error-toast" role="alert">
+          {error}
+        </div>
+      )}
     </div>
   )
 }

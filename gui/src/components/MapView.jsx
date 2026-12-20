@@ -1,78 +1,75 @@
-const CELL_WIDTH = 146
-const CELL_HEIGHT = 108
-const NODE_WIDTH = 124
-const NODE_HEIGHT = 64
+const CELLS = 3
 
-export default function MapView({ map }) {
-  const nodes = map?.nodes ?? []
-  const edges = map?.edges ?? []
-
+export default function MapView({ map, started, onStart }) {
   if (!map) {
     return (
-      <section className="panel map-panel">
-        <div className="panel-heading">
-          <span>已探索地图</span>
-        </div>
-        <p className="muted">等待游戏开始…</p>
-      </section>
+      <div className="map-stage map-loading">
+        <span className="loading-orbit" aria-hidden="true" />
+        <p>正在生成地图…</p>
+      </div>
     )
   }
 
-  const maxX = Math.max(0, ...nodes.map((node) => node.x))
-  const maxY = Math.max(0, ...nodes.map((node) => node.y))
-  const width = maxX * CELL_WIDTH + NODE_WIDTH + 24
-  const height = maxY * CELL_HEIGHT + NODE_HEIGHT + 24
+  const nodes = map.nodes ?? []
+  const edges = map.edges ?? []
   const byId = new Map(nodes.map((node) => [node.id, node]))
+  const center = (value) => ((value + 0.5) / CELLS) * 100
 
   return (
-    <section className="panel map-panel">
-      <div className="panel-heading">
-        <span>已探索地图</span>
-        <span className="muted">
-          {map.explored} / {map.total}
-        </span>
+    <div className="map-stage">
+      <div className="map-progress">
+        已探索 <strong>{map.explored}</strong> / {map.total}
       </div>
 
-      <div className="map-viewport">
-        <div className="map-canvas" style={{ width, height }}>
-          <svg className="map-edges" width={width} height={height} aria-hidden="true">
-            {edges.map((edge) => {
-              const from = byId.get(edge.from)
-              const to = byId.get(edge.to)
-              if (!from || !to) {
-                return null
-              }
-              return (
-                <line
-                  key={`${edge.from}-${edge.to}`}
-                  x1={from.x * CELL_WIDTH + NODE_WIDTH / 2}
-                  y1={from.y * CELL_HEIGHT + NODE_HEIGHT / 2}
-                  x2={to.x * CELL_WIDTH + NODE_WIDTH / 2}
-                  y2={to.y * CELL_HEIGHT + NODE_HEIGHT / 2}
-                />
-              )
-            })}
-          </svg>
+      <svg className="map-links" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        {edges.map((edge) => {
+          const from = byId.get(edge.from)
+          const to = byId.get(edge.to)
+          if (!from || !to) {
+            return null
+          }
+          return (
+            <line
+              key={`${edge.from}-${edge.to}`}
+              x1={center(from.x)}
+              y1={center(from.y)}
+              x2={center(to.x)}
+              y2={center(to.y)}
+              vectorEffect="non-scaling-stroke"
+            />
+          )
+        })}
+      </svg>
 
-          {nodes.map((node) => (
-            <div
-              key={node.id}
-              className={`map-node ${node.current ? 'is-current' : ''}`}
-              style={{
-                left: node.x * CELL_WIDTH,
-                top: node.y * CELL_HEIGHT,
-                width: NODE_WIDTH,
-                height: NODE_HEIGHT
-              }}
-            >
-              <span className="map-node-name">{node.name}</span>
-              {node.current && <span className="map-node-badge">你在这里</span>}
+      <div className="map-grid">
+        {nodes.map((node) => {
+          const showStart = node.current && !started
+          const classes = `map-node${node.current ? ' is-current' : ''}${showStart ? ' is-start' : ''}`
+          const style = { gridColumn: node.x + 1, gridRow: node.y + 1 }
+          const content = (
+            <>
+              <span className="node-name">{node.name}</span>
+              {node.current && (
+                <span className="node-badge">{showStart ? '开始游戏' : '你在这里'}</span>
+              )}
+            </>
+          )
+
+          if (showStart) {
+            return (
+              <button key={node.id} type="button" className={classes} style={style} onClick={onStart}>
+                {content}
+              </button>
+            )
+          }
+
+          return (
+            <div key={node.id} className={classes} style={style}>
+              {content}
             </div>
-          ))}
-        </div>
+          )
+        })}
       </div>
-
-      <p className="map-legend">已探索的房间会逐步出现在地图上，高亮框表示当前位置。</p>
-    </section>
+    </div>
   )
 }
